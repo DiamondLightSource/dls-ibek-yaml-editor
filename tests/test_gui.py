@@ -202,23 +202,113 @@ def test_remove_table_and_undo(window: MainWindow, service: Path):
     assert model.document.dumps() == (service / "config" / "ioc.yaml").read_text()
 
 
-def test_interleaved_file_is_grouped_on_load(window: MainWindow, service: Path):
+def _interleave(service: Path) -> None:
+    """Put an EpicsEnvSet at the end, after the motor entities."""
     ioc_yaml = service / "config" / "ioc.yaml"
-    text = ioc_yaml.read_text()
-    # put an EpicsEnvSet at the end, after the motor entities
     ioc_yaml.write_text(
-        text + "\n  - type: epics.EpicsEnvSet\n    name: X\n    value: 'y'\n"
+        ioc_yaml.read_text()
+        + "\n  - type: epics.EpicsEnvSet\n    name: X\n    value: 'y'\n"
     )
+
+
+def _types(window: MainWindow) -> list[str]:
+    assert window.model is not None
+    document = window.model.document
+    return [document.entity_type(e) for e in document.entities]
+
+
+def test_interleaved_file_keeps_its_order(window: MainWindow, service: Path):
+    _interleave(service)
+    text = (service / "config" / "ioc.yaml").read_text()
     window.load(service)
     model = window.model
     assert model is not None
-    types = [model.document.entity_type(e) for e in model.document.entities]
-    assert types[:3] == ["epics.EpicsEnvSet"] * 3
-    assert window.isWindowModified()  # an undoable change, not yet saved
+    assert _types(window)[-1] == "epics.EpicsEnvSet"
+    assert not window.isWindowModified()
+    assert model.document.dumps() == text
+    # one table for the type, holding both places it appears
+    assert model.type_order[0] == "epics.EpicsEnvSet"
+    window.show_type("epics.EpicsEnvSet")
+    table = window.table_view.table()
+    assert table is not None
+    assert table.rowCount() == 3
+    assert window.order_list.count() == len(model.document.entities)
+
+
+def test_group_by_type_and_undo(window: MainWindow, service: Path):
+    _interleave(service)
+    text = (service / "config" / "ioc.yaml").read_text()
+    window.load(service)
+    model = window.model
+    assert model is not None
+    window.group_by_type()
+    assert _types(window)[:3] == ["epics.EpicsEnvSet"] * 3
+    assert model.stack.undoText() == "Group entities by type"
     model.stack.undo()
-    assert model.document.entity_type(model.document.entities[-1]) == (
-        "epics.EpicsEnvSet"
-    )
+    assert model.document.dumps() == text
+
+
+def test_order_list_moves_an_entity_between_other_types(
+    window: MainWindow, service: Path
+):
+    window.load(service)
+    model = window.model
+    assert model is not None
+    document = model.document
+    last = len(document.entities) - 1
+    first = document.entities[0]
+    window.order_list.move_entity(0, last)  # an EpicsEnvSet, now after the motors
+    assert document.entities[last] is first
+    assert model.type_order[0] == "epics.EpicsEnvSet"  # the other one is first
+    item = window.order_list.item(last)
+    assert item.data(Qt.ItemDataRole.UserRole) is first
+    assert item.text().startswith(f"{last + 1}. epics.EpicsEnvSet")
+    window.order_list.itemClicked.emit(item)
+    table = window.table_view.table()
+    assert table is not None and table.type_name == "epics.EpicsEnvSet"
+    assert window.table_view.currentIndex().row() == table.row_of(first)
+    model.stack.undo()
+    assert document.dumps() == (service / "config" / "ioc.yaml").read_text()
+
+
+def test_row_moves_and_inserts_keep_interleaving(window: MainWindow, service: Path):
+    _interleave(service)
+    window.load(service)
+    model = window.model
+    assert model is not None
+    window.show_type("epics.EpicsEnvSet")
+    table = window.table_view.table()
+    assert table is not None
+    moved = table.entity(2)  # the one at the end of the file
+    table.move_row(2, 0)
+    assert model.document.entities[0] is moved
+    assert _types(window)[-1] != "epics.EpicsEnvSet"
+    model.stack.undo()
+    # a row inserted under the last one goes after it, at the end of the file
+    window.table_view.setCurrentIndex(table.index(2, 0))
+    window.table_view.insert_row(True)
+    assert _types(window)[-2:] == ["epics.EpicsEnvSet"] * 2
+
+
+def test_remove_table_keeps_interleaving(window: MainWindow, service: Path):
+    _interleave(service)
+    window.load(service)
+    model = window.model
+    assert model is not None
+    window.show_type("motorPLC.NX102_MotorAxisSpare")
+    window.remove_table()
+    assert _types(window)[-1] == "epics.EpicsEnvSet"
+
+
+def test_move_table_in_interleaved_file_groups_it(window: MainWindow, service: Path):
+    _interleave(service)
+    window.load(service)
+    model = window.model
+    assert model is not None
+    window.show_type("motorPLC.NX102_MotorAxisSpare")
+    window.move_table(-1)
+    assert model.stack.undoText() == "Move Table and group by type"
+    assert model.is_grouped()
 
 
 def test_new_table_goes_after_earlier_tables(window: MainWindow, service: Path):

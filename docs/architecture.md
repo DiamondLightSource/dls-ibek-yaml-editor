@@ -43,6 +43,7 @@ without a display or Qt system libraries.
 | `gui/table_model.py` | Present one entity type as rows and parameters as columns |
 | `gui/delegates.py` | Create text editors and drop-downs for cells |
 | `gui/table_view.py` | Handle clipboard, fill, row actions and keyboard events |
+| `gui/order_view.py` | List every entity in file order; drag to move one anywhere |
 | `gui/main_window.py` | Assemble the window; handle files, menus and problem navigation |
 
 ## Opening a document
@@ -143,7 +144,9 @@ Keep these rules when adding features:
 - Find entity rows **by identity** (`is`, `index_of`, `row_of`). Two new entities
   can be equal dictionaries while representing different rows.
 - `Document.entities` determines startup order. `DocumentModel.type_order`
-  determines table order; regrouping synchronises them through an undo command.
+  is the table order: each type's first appearance in the file, with empty
+  tables kept in place, recomputed on every structure change. Moving a table
+  regroups the file through an undo command so the two stay consistent.
 - Structure changes reset table models. Drag handlers defer changes until Qt
   has finished handling its own move signal.
 - The stack's clean marker tracks unsaved edits. Set it only after a successful
@@ -205,12 +208,15 @@ behind them has changed.
   a `latest` tag is always checked. For the same reason, caches from older
   versions stay usable, and `--generic-ioc` still offers the checkout's
   modules, with a warning, when its base image can't be fetched.
-- **Tables are grouped by type, as in xeb.** The order of `entities` is the
-  IOC's startup order. The type list's order is the file order, and each
-  type's entities are kept together. ibek needs an entity to come before
-  anything that refers to its id, and validation reports an `object`
-  reference that comes too early. String links such as `port:` aren't checked,
-  by ibek or here.
+- **One table per type, but the file order is free.** The order of
+  `entities` is the IOC's startup order, and some IOCs need types interleaved,
+  for example a device's port, then the device, then the next port. xeb kept
+  each type together, and so did this editor at first; it regrouped
+  interleaved files on opening. Now a file keeps its order, the Entity order
+  dock moves an entity anywhere, and grouping is an explicit command. ibek
+  needs an entity to come before anything that refers to its id, and
+  validation reports an `object` reference that comes too early. String links
+  such as `port:` aren't checked, by ibek or here.
 - **Commented-out rows are YAML comments, not `entity_enabled: false`.** ibek
   has a per-entity switch, but a disabled entity is still validated and its
   ids still exist. A comment matches xeb, and matches how people disable

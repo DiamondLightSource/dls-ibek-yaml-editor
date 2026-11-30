@@ -29,16 +29,21 @@ class DocumentModel(QObject):
         self.document = document
         self.catalogue = catalogue
         self.stack = QUndoStack(self)
-        # The tables, in order. As in xeb, each type's entities are kept
-        # together and the tables' order is the file order.
+        # The tables, in order of each type's first entity in the file. A
+        # type's entities may be interleaved with others; grouping is a command.
         self.type_order: list[str] = document.types_in_order()
         self.structureChanged.connect(self._sync_types)
 
     def _sync_types(self) -> None:
-        # an undo can bring back a type whose table was removed
-        for name in self.document.types_in_order():
-            if name not in self.type_order:
-                self.type_order.append(name)
+        """Follow the file's order; an empty table keeps its place in the list."""
+        order = self.document.types_in_order()
+        present = set(order)
+        for i, name in enumerate(self.type_order):
+            if name in present:
+                continue
+            earlier = [n for n in self.type_order[:i] if n in order]
+            order.insert(order.index(earlier[-1]) + 1 if earlier else 0, name)
+        self.type_order[:] = order
 
     def is_grouped(self) -> bool:
         return list(self.document.entities) == self.document.grouped(self.type_order)
@@ -47,7 +52,8 @@ class DocumentModel(QObject):
         """Where a first entity of ``type_name`` goes: after the earlier tables."""
         before = set(self.type_order[: self.type_order.index(type_name)])
         types = [self.document.entity_type(e) for e in self.document.entities]
-        return sum(1 for name in types if name in before)
+        positions = [i for i, name in enumerate(types) if name in before]
+        return positions[-1] + 1 if positions else 0
 
     # ---------------------------------------------------------------- edits
     def set_text(self, entity: CommentedMap, key: str, text: str) -> bool:
@@ -93,9 +99,16 @@ class DocumentModel(QObject):
             self.structureChanged.emit()
 
     def set_type_order(self, order: list[str], text: str = "Move Table") -> None:
-        """Reorder the tables, regrouping the entities to match."""
+        """Reorder the tables, grouping the entities by type to match."""
         if order != self.type_order or not self.is_grouped():
+            if not self.is_grouped():
+                text += " and group by type"
             self.stack.push(Reorder(self, order, text))
+
+    def group_by_type(self) -> None:
+        """Keep each type's entities together, as xeb does."""
+        if not self.is_grouped():
+            self.stack.push(Reorder(self, self.type_order, "Group entities by type"))
 
     def remove_table(self, type_name: str) -> None:
         entities = self.document.of_type(type_name)
@@ -103,7 +116,7 @@ class DocumentModel(QObject):
         for entity in entities:
             self.remove(entity)
         order = [name for name in self.type_order if name != type_name]
-        self.stack.push(Reorder(self, order, "Remove Table"))
+        self.stack.push(Reorder(self, order, "Remove Table", regroup=False))
         self.stack.endMacro()
 
 
@@ -224,19 +237,23 @@ class SetDescription(QUndoCommand):
 
 
 class Reorder(QUndoCommand):
-    """Set the table order and regroup the entities by it."""
+    """Set the table order and, with ``regroup``, group the entities by it."""
 
-    def __init__(self, model: DocumentModel, order: list[str], text: str):
+    def __init__(
+        self, model: DocumentModel, order: list[str], text: str, regroup: bool = True
+    ):
         super().__init__(text)
         self.model = model
         self.order = list(order)
+        self.regroup = regroup
         self.old_order = list(model.type_order)
         self.old_entities = list(model.document.entities)
 
     def redo(self) -> None:
         self.model.type_order[:] = self.order
         document = self.model.document
-        document.reorder(document.grouped(self.order))
+        if self.regroup:
+            document.reorder(document.grouped(self.order))
         self.model.structureChanged.emit()
 
     def undo(self) -> None:

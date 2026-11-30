@@ -37,6 +37,7 @@ from ..document import COMMENTED, Document
 from ..service import Instance, find_instance, load_catalogue, open_document
 from ..validate import Problem, validate
 from .commands import DocumentModel
+from .order_view import OrderList
 from .table_model import EntityTableModel
 from .table_view import TableView
 
@@ -85,13 +86,17 @@ class MainWindow(QMainWindow):
         self.table_view = TableView(self)
         self.setCentralWidget(self.table_view)
 
-        # the tables, in file order; drag to reorder, as in xeb
+        # the tables, in order of first appearance; drag to reorder, as in xeb
         self.type_list = QListWidget(self)
         self.type_list.setDragDropMode(QAbstractItemView.DragDropMode.InternalMove)
         self.type_list.setDefaultDropAction(Qt.DropAction.MoveAction)
         self.type_list.currentTextChanged.connect(self._on_type_selected)
         self.type_list.model().rowsMoved.connect(self._on_types_dropped)
         self.dock_types = self._dock("Entity types", self.type_list)
+
+        # every entity in file order: the startup order, and where to interleave
+        self.order_list = OrderList(self, self.show_entity)
+        self.dock_order = self._dock("Entity order", self.order_list)
 
         self.undo_view = QUndoView(self)
         self.dock_undo = self._dock("Undo stack", self.undo_view)
@@ -169,6 +174,7 @@ class MainWindow(QMainWindow):
         windows = bar.addMenu("&View")
         for dock in (
             self.dock_types,
+            self.dock_order,
             self.dock_undo,
             self.dock_problems,
         ):
@@ -180,6 +186,7 @@ class MainWindow(QMainWindow):
         self._action(menu, "Remove Table", self.remove_table)
         self._action(menu, "Move Table Up", lambda: self.move_table(-1))
         self._action(menu, "Move Table Down", lambda: self.move_table(1))
+        self._action(menu, "Group Entities by Type", self.group_by_type)
         menu.addSeparator()
         if self.model is None:
             return
@@ -265,6 +272,7 @@ class MainWindow(QMainWindow):
         self.model.valueChanged.connect(self._on_value_problems)
         self.model.structureChanged.connect(self._on_structure)
         self.undo_view.setStack(self.model.stack)
+        self.order_list.set_model(self.model)
         self.tables = {}
         self._set_problems([], [])
         self.dock_problems.hide()
@@ -279,17 +287,6 @@ class MainWindow(QMainWindow):
                 "Unknown entity types",
                 "These types are not provided by the generic IOC and are shown "
                 "read-only:\n" + "\n".join(unknown),
-            )
-        if not self.model.is_grouped():
-            # as in xeb, each type's entities are kept together
-            self.model.set_type_order(self.model.type_order, "Group entities by type")
-            QMessageBox.information(
-                self,
-                "Entities regrouped",
-                "This file interleaves entity types. They have been grouped by "
-                "type, in order of first appearance, which changes the startup "
-                "order. Undo (Ctrl+Z) to see the original order; nothing is "
-                "written until you save.",
             )
         if not document.entities:
             self.statusBar().showMessage(
@@ -355,6 +352,7 @@ class MainWindow(QMainWindow):
         self.table_view.setModel(table)
         self.table_view.resizeColumnsToContents()
         self._select_type_item(name)
+        self.order_list.set_current_type(name)
         entity_type = self.model.catalogue.get(name)
         self.dock_types.setWindowTitle(f"Entity types: {name}")
         if entity_type:
@@ -372,6 +370,7 @@ class MainWindow(QMainWindow):
         index = table.index(row, column)
         self.table_view.setCurrentIndex(index)
         self.table_view.scrollTo(index)
+        self.order_list.select_entity(entity)
 
     def _on_types_dropped(
         self,
@@ -401,6 +400,10 @@ class MainWindow(QMainWindow):
         if 0 <= dest < len(order):
             order.insert(dest, order.pop(position))
             self.model.set_type_order(order)
+
+    def group_by_type(self) -> None:
+        if self.model is not None:
+            self.model.group_by_type()
 
     def remove_table(self) -> None:
         if self.model is None or self.type_name is None:

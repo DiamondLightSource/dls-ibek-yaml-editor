@@ -71,6 +71,7 @@ The layout follows xeb:
 
 - **Left:** the entity types used in the file. Pick one to edit its table.
   Rows are entities and columns are parameters.
+- **Entity order:** every entity in file order, in a dock on the left.
 - **Components menu:** adds a type.
 - **Undo stack:** in a dock on the left.
 
@@ -97,15 +98,27 @@ The Edit menu keeps xeb's commands and shortcuts:
 - Fill Cells and Increment (Ctrl+R), which turns `MOT.APTR03X` into
   `MOT.APTR04X`, `MOT.APTR05X`, …
 
-The order of `entities` is the IOC's startup order. As in xeb, each type's
-entities are kept together, and the order of the type list is the order of the
-file. Drag a type in the list, or use Components > Move Table Up/Down, to move
-a whole table. Drag a row header to reorder entities within a table. If a file
-interleaves types, it is grouped by type when it is opened. That step can be
-undone, and nothing is written until you save. ibek needs an entity to come
-before anything that refers to its id, and validation reports a reference that
-comes too early. This check applies to object references; plain string links,
-such as some `port` parameters, are not checked.
+The order of `entities` is the IOC's startup order. A type's entities don't
+have to be together: a file can interleave types (port A, motor on A, port B,
+motor on B), and it is opened and saved in its own order. Each type still has
+one table, and the type list is in order of each type's first entity.
+
+- **Entity order** lists every entity, numbered, in file order. The current
+  table's entities are bold and commented-out ones grey. Drag an entity to move
+  it anywhere in the file; click it to show it in its table.
+- Drag a row header to move an entity to another row's place in the file.
+  Inserted rows go next to the row they were inserted at. The first entity of a
+  new table goes after the last entity of the tables listed before it.
+- **Components > Group Entities by Type** keeps each type's entities together,
+  as xeb does, in the order of the type list. Dragging a type in the list, or
+  Components > Move Table Up/Down, moves a whole table, so it groups the file
+  too. Removing a table leaves the rest of the order alone.
+
+All of these can be undone, and nothing is written until you save. ibek needs
+an entity to come before anything that refers to its id, and validation
+reports a reference that comes too early. This check applies to object
+references; plain string links, such as some `port` parameters, are not
+checked.
 
 **Tools > Validate** (F5) checks the file with ibek's own model. It runs again
 on every save, and the problems are listed and highlighted in the tables.
