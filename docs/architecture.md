@@ -149,6 +149,10 @@ Keep these rules when adding features:
   regroups the file through an undo command so the two stay consistent.
 - Structure changes reset table models. Drag handlers defer changes until Qt
   has finished handling its own move signal.
+- Commands derive from `Command`. After an undo, or a redo other than the
+  first, it emits `changeShown` with the entity and key it changed, and the
+  window shows that table and cell. There is one stack for the document, so
+  without this an undo could change a table that isn't shown.
 - The stack's clean marker tracks unsaved edits. Set it only after a successful
   write; clearing it prematurely can lose the unsaved-changes prompt.
 

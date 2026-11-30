@@ -657,3 +657,34 @@ def test_status_repaints_without_user_input(
     window._status("Fetching ibek definitions ...")  # pyright: ignore[reportPrivateUsage]
     assert window.statusBar().currentMessage() == "Fetching ibek definitions ..."
     assert calls == [(QEventLoop.ProcessEventsFlag.ExcludeUserInputEvents,)]
+
+
+def test_undo_shows_the_table_it_changed(window: MainWindow, service: Path):
+    window.load(service)
+    model = window.model
+    assert model is not None
+    window.show_type("motorPLC.NX102_MotorAxisPot")
+    table = window.table_view.table()
+    assert table is not None
+    table.setData(table.index(1, _column(window, "ADDR")), "99")
+    window.show_type("epics.EpicsEnvSet")  # look somewhere else
+    model.stack.undo()
+    shown = window.table_view.table()
+    assert shown is not None and shown.type_name == "motorPLC.NX102_MotorAxisPot"
+    current = window.table_view.currentIndex()
+    assert (current.row(), current.column()) == (1, _column(window, "ADDR"))
+    window.show_type("epics.EpicsEnvSet")
+    model.stack.redo()
+    shown = window.table_view.table()
+    assert shown is not None and shown.type_name == "motorPLC.NX102_MotorAxisPot"
+
+
+def test_an_edit_does_not_move_the_view(window: MainWindow, service: Path):
+    window.load(service)
+    window.show_type("motorPLC.NX102_MotorAxisPot")
+    table = window.table_view.table()
+    assert table is not None
+    window.table_view.setCurrentIndex(table.index(1, 2))
+    table.setData(table.index(0, _column(window, "ADDR")), "99")
+    current = window.table_view.currentIndex()
+    assert (current.row(), current.column()) == (1, 2)

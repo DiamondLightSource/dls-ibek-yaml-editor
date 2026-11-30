@@ -73,7 +73,8 @@ The layout follows xeb:
   Rows are entities and columns are parameters.
 - **Entity order:** every entity in file order, in a dock on the left.
 - **Components menu:** adds a type.
-- **Undo stack:** in a dock on the left.
+- **Undo stack:** in a dock on the left. There is one history for the whole
+  file; undo and redo show the table and cell they change.
 
 Inside the table:
 

@@ -23,6 +23,8 @@ class DocumentModel(QObject):
 
     valueChanged = Signal(object, str)  # entity, key
     structureChanged = Signal()  # entities added, removed or moved
+    # after an undo or redo: the entity and key it changed, to show them
+    changeShown = Signal(object, str)
 
     def __init__(self, document: Document, catalogue: Catalogue):
         super().__init__()
@@ -120,7 +122,40 @@ class DocumentModel(QObject):
         self.stack.endMacro()
 
 
-class SetValue(QUndoCommand):
+class Command(QUndoCommand):
+    """An undoable edit that, when undone or redone, shows what it changed.
+
+    The first redo is the edit itself, made where the user is looking, so only
+    later ones move the view; otherwise an undo could change a table that
+    isn't shown, and look as if nothing happened.
+    """
+
+    model: DocumentModel
+    _done = False
+
+    def redo(self) -> None:
+        self._redo()
+        if self._done:
+            self._show()
+        self._done = True
+
+    def undo(self) -> None:
+        self._undo()
+        self._show()
+
+    def _show(self) -> None:
+        # the entity and key a command changed, if it keeps them
+        entity: CommentedMap | None = getattr(self, "entity", None)
+        self.model.changeShown.emit(entity, getattr(self, "key", ""))
+
+    def _redo(self) -> None:
+        raise NotImplementedError
+
+    def _undo(self) -> None:
+        raise NotImplementedError
+
+
+class SetValue(Command):
     def __init__(
         self, model: DocumentModel, entity: CommentedMap, key: str, value: Any
     ):
@@ -134,13 +169,13 @@ class SetValue(QUndoCommand):
         self.old: Any = entity.get(key, MISSING)
         self.position = list(entity).index(key) if key in entity else None
 
-    def redo(self) -> None:
+    def _redo(self) -> None:
         document = self.model.document
         entity_type = self.model.catalogue.get(document.entity_type(self.entity))
         document.set(self.entity, self.key, self.value, entity_type)
         self.model.valueChanged.emit(self.entity, self.key)
 
-    def undo(self) -> None:
+    def _undo(self) -> None:
         if self.old is MISSING:
             self.entity.pop(self.key, None)
         elif self.key in self.entity:
@@ -151,7 +186,7 @@ class SetValue(QUndoCommand):
         self.model.valueChanged.emit(self.entity, self.key)
 
 
-class SetCommented(QUndoCommand):
+class SetCommented(Command):
     def __init__(self, model: DocumentModel, entity: CommentedMap, commented: bool):
         name = entity.get("name") or entity.get("type", "")
         super().__init__(f"{'Comment out' if commented else 'Uncomment'} {name}")
@@ -163,80 +198,81 @@ class SetCommented(QUndoCommand):
         self.model.document.set_commented(self.entity, commented)
         self.model.valueChanged.emit(self.entity, COMMENTED)
 
-    def redo(self) -> None:
+    def _redo(self) -> None:
         self._apply(self.commented)
 
-    def undo(self) -> None:
+    def _undo(self) -> None:
         self._apply(not self.commented)
 
 
-class InsertEntity(QUndoCommand):
+class InsertEntity(Command):
     def __init__(self, model: DocumentModel, index: int, entity: CommentedMap):
         super().__init__(f"Insert {entity.get('type')}")
         self.model = model
         self.index = index
         self.entity = entity
 
-    def redo(self) -> None:
+    def _redo(self) -> None:
         self.model.document.insert(self.index, self.entity)
         self.model.structureChanged.emit()
 
-    def undo(self) -> None:
+    def _undo(self) -> None:
         document = self.model.document
         document.remove(document.index_of(self.entity))
         self.model.structureChanged.emit()
 
 
-class RemoveEntity(QUndoCommand):
+class RemoveEntity(Command):
     def __init__(self, model: DocumentModel, entity: CommentedMap):
         super().__init__(f"Remove {entity.get('name') or entity.get('type')}")
         self.model = model
         self.entity = entity
         self.index = model.document.index_of(entity)
 
-    def redo(self) -> None:
+    def _redo(self) -> None:
         self.model.document.remove(self.index)
         self.model.structureChanged.emit()
 
-    def undo(self) -> None:
+    def _undo(self) -> None:
         self.model.document.insert(self.index, self.entity)
         self.model.structureChanged.emit()
 
 
-class MoveEntity(QUndoCommand):
+class MoveEntity(Command):
     def __init__(self, model: DocumentModel, source: int, dest: int):
         entity = model.document.entities[source]
         super().__init__(f"Move {entity.get('name') or entity.get('type')}")
         self.model = model
+        self.entity = entity
         self.source = source
         self.dest = dest
 
-    def redo(self) -> None:
+    def _redo(self) -> None:
         self.model.document.move(self.source, self.dest)
         self.model.structureChanged.emit()
 
-    def undo(self) -> None:
+    def _undo(self) -> None:
         self.model.document.move(self.dest, self.source)
         self.model.structureChanged.emit()
 
 
-class SetDescription(QUndoCommand):
+class SetDescription(Command):
     def __init__(self, model: DocumentModel, text: str):
         super().__init__("Set description")
         self.model = model
         self.new_text = text
         self.old = model.document.data.get("description", "")
 
-    def redo(self) -> None:
+    def _redo(self) -> None:
         self.model.document.data["description"] = self.new_text
         self.model.valueChanged.emit(None, "description")
 
-    def undo(self) -> None:
+    def _undo(self) -> None:
         self.model.document.data["description"] = self.old
         self.model.valueChanged.emit(None, "description")
 
 
-class Reorder(QUndoCommand):
+class Reorder(Command):
     """Set the table order and, with ``regroup``, group the entities by it."""
 
     def __init__(
@@ -249,14 +285,14 @@ class Reorder(QUndoCommand):
         self.old_order = list(model.type_order)
         self.old_entities = list(model.document.entities)
 
-    def redo(self) -> None:
+    def _redo(self) -> None:
         self.model.type_order[:] = self.order
         document = self.model.document
         if self.regroup:
             document.reorder(document.grouped(self.order))
         self.model.structureChanged.emit()
 
-    def undo(self) -> None:
+    def _undo(self) -> None:
         self.model.type_order[:] = self.old_order
         self.model.document.reorder(self.old_entities)
         self.model.structureChanged.emit()

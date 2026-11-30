@@ -271,6 +271,7 @@ class MainWindow(QMainWindow):
         self.model.structureChanged.connect(self._on_structure_problems)
         self.model.valueChanged.connect(self._on_value_problems)
         self.model.structureChanged.connect(self._on_structure)
+        self.model.changeShown.connect(self._on_change_shown)
         self.undo_view.setStack(self.model.stack)
         self.order_list.set_model(self.model)
         self.tables = {}
@@ -371,6 +372,13 @@ class MainWindow(QMainWindow):
         self.table_view.setCurrentIndex(index)
         self.table_view.scrollTo(index)
         self.order_list.select_entity(entity)
+
+    def _on_change_shown(self, entity: CommentedMap | None, key: str) -> None:
+        """After an undo or redo, show the entity it changed, if it still exists."""
+        if self.model is None or entity is None:
+            return
+        if any(e is entity for e in self.model.document.entities):
+            self.show_entity(entity, key or None)
 
     def _on_types_dropped(
         self,
