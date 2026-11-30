@@ -66,14 +66,16 @@ def _column(window: MainWindow, name: str) -> int:
     return table.columns.index(name)
 
 
-def test_open_shows_types_in_file_order(window: MainWindow, service: Path):
+def _sections(window: MainWindow) -> list[tuple[str, int]]:
+    return [(s.table.type_name, s.table.rowCount()) for s in window.page.sections]
+
+
+def test_open_shows_tables_in_file_order(window: MainWindow, service: Path):
     assert window.load(service)
-    names = [
-        window.type_list.item(i).data(256) for i in range(window.type_list.count())
-    ]
-    assert names[0] == "epics.EpicsEnvSet"
-    assert names[-1] == "motorPLC.NX102_MotorAxisSpare"
-    assert len(window.model.type_order) == 6  # type: ignore[union-attr]
+    sections = _sections(window)
+    assert sections[0] == ("epics.EpicsEnvSet", 2)
+    assert sections[-1][0] == "motorPLC.NX102_MotorAxisSpare"
+    assert len(sections) == 6  # a grouped file: one table per type
     assert window.windowTitle().endswith("ioc.yaml[*]")
 
 
@@ -223,15 +225,13 @@ def test_interleaved_file_keeps_its_order(window: MainWindow, service: Path):
     window.load(service)
     model = window.model
     assert model is not None
-    assert _types(window)[-1] == "epics.EpicsEnvSet"
     assert not window.isWindowModified()
     assert model.document.dumps() == text
-    # one table for the type, holding both places it appears
-    assert model.type_order[0] == "epics.EpicsEnvSet"
-    window.show_type("epics.EpicsEnvSet")
-    table = window.table_view.table()
-    assert table is not None
-    assert table.rowCount() == 3
+    # a table for each run of the type, so the page reads like the file
+    sections = _sections(window)
+    assert sections[0] == ("epics.EpicsEnvSet", 2)
+    assert sections[-1] == ("epics.EpicsEnvSet", 1)
+    assert len(sections) == 7
     assert window.order_list.count() == len(model.document.entities)
 
 
@@ -271,23 +271,20 @@ def test_order_list_moves_an_entity_between_other_types(
     assert document.dumps() == (service / "config" / "ioc.yaml").read_text()
 
 
-def test_row_moves_and_inserts_keep_interleaving(window: MainWindow, service: Path):
+def test_insert_in_a_later_table_stays_there(window: MainWindow, service: Path):
     _interleave(service)
     window.load(service)
     model = window.model
     assert model is not None
-    window.show_type("epics.EpicsEnvSet")
-    table = window.table_view.table()
-    assert table is not None
-    moved = table.entity(2)  # the one at the end of the file
-    table.move_row(2, 0)
-    assert model.document.entities[0] is moved
-    assert _types(window)[-1] != "epics.EpicsEnvSet"
-    model.stack.undo()
-    # a row inserted under the last one goes after it, at the end of the file
-    window.table_view.setCurrentIndex(table.index(2, 0))
-    window.table_view.insert_row(True)
+    last = window.page.sections[-1]
+    window.page.set_current(last)
+    window.insert_row(at_end=True)
     assert _types(window)[-2:] == ["epics.EpicsEnvSet"] * 2
+    assert _sections(window)[-1] == ("epics.EpicsEnvSet", 2)
+    assert _sections(window)[0] == ("epics.EpicsEnvSet", 2)
+    # the new row is shown and current
+    assert window.page.current is window.page.sections[-1]
+    assert window.table_view.currentIndex().row() == 1
 
 
 def test_remove_table_keeps_interleaving(window: MainWindow, service: Path):
@@ -300,15 +297,57 @@ def test_remove_table_keeps_interleaving(window: MainWindow, service: Path):
     assert _types(window)[-1] == "epics.EpicsEnvSet"
 
 
-def test_move_table_in_interleaved_file_groups_it(window: MainWindow, service: Path):
+def test_dragging_a_table_moves_its_block(window: MainWindow, service: Path):
     _interleave(service)
     window.load(service)
     model = window.model
     assert model is not None
-    window.show_type("motorPLC.NX102_MotorAxisSpare")
-    window.move_table(-1)
-    assert model.stack.undoText() == "Move Table and group by type"
+    sections = window.page.sections
+    controller = [s.table.type_name for s in sections].index(
+        "motorPLC.NX102_MotorController"
+    )
+    window.page.move_block(controller, len(sections))  # to the very end
+    assert _types(window)[-1] == "motorPLC.NX102_MotorController"
+    assert _sections(window)[-2] == ("epics.EpicsEnvSet", 1)  # not regrouped
+    assert model.stack.undoText() == "Move Table"
+    model.stack.undo()
+    assert _sections(window)[controller][0] == "motorPLC.NX102_MotorController"
+
+
+def test_dropping_next_to_the_same_type_joins_tables(window: MainWindow, service: Path):
+    _interleave(service)
+    window.load(service)
+    model = window.model
+    assert model is not None
+    window.page.move_block(len(window.page.sections) - 1, 1)  # under the first
+    assert _sections(window)[0] == ("epics.EpicsEnvSet", 3)
+    assert len(window.page.sections) == 6
     assert model.is_grouped()
+    model.stack.undo()
+    assert len(window.page.sections) == 7
+
+
+def test_collapsed_table_stays_collapsed(window: MainWindow, service: Path):
+    window.load(service)
+    section = window.page.sections[1]
+    name = section.table.type_name
+    section.set_collapsed(True)
+    window.page.move_block(1, 0)  # rebuilds the page
+    moved = window.page.sections[0]
+    assert moved.table.type_name == name and moved.collapsed
+    assert not window.page.sections[1].collapsed
+
+
+def test_new_table_is_an_empty_section(window: MainWindow, service: Path):
+    window.load(service)
+    window.show_type("epics.StartupCommand")
+    section = window.page.current
+    assert section is not None and section.table.type_name == "epics.StartupCommand"
+    assert section.table.rowCount() == 0
+    window.insert_row(at_end=True)
+    assert _sections(window)[-1] == ("epics.StartupCommand", 1)
+    window.remove_table()
+    assert "epics.StartupCommand" not in [n for n, _ in _sections(window)]
 
 
 def test_new_table_goes_after_earlier_tables(window: MainWindow, service: Path):

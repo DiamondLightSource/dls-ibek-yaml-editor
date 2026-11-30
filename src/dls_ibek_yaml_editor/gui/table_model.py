@@ -265,3 +265,42 @@ class EntityTableModel(QAbstractTableModel):
         for index in indexes:
             self.setData(index, "")
         self.model.stack.endMacro()
+
+
+class BlockTableModel(EntityTableModel):
+    """One run of consecutive entities of a type, as one section of the page.
+
+    The run is found again after every structure change from any entity it
+    held, so rows inserted next to it, or a neighbouring run that a move
+    joins to it, become part of it. A section for a type with no entities
+    shows the type's first run once one is inserted.
+    """
+
+    def __init__(
+        self, model: DocumentModel, type_name: str, members: list[CommentedMap]
+    ):
+        self.members: list[CommentedMap] = []
+        super().__init__(model, type_name)
+        self.members = list(members)
+        self._on_structure()
+
+    def _refresh(self) -> None:
+        super()._refresh()  # the columns, and every entity of the type
+        members = getattr(self, "members", [])
+        entities = list(self.model.document.entities)
+        held = {id(e) for e in members}
+        start = next((i for i, e in enumerate(entities) if id(e) in held), None)
+        if start is None:
+            if not members and self.rows:  # an empty section's first insert
+                start = self.model.document.index_of(self.rows[0])
+            else:
+                self.rows = []
+                return
+        type_of = self.model.document.entity_type
+        end = start
+        while start > 0 and type_of(entities[start - 1]) == self.type_name:
+            start -= 1
+        while end + 1 < len(entities) and type_of(entities[end + 1]) == self.type_name:
+            end += 1
+        self.rows = entities[start : end + 1]
+        self.members = list(self.rows)

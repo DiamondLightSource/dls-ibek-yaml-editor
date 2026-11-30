@@ -40,9 +40,10 @@ without a display or Qt system libraries.
 | `table_text.py` | Encode clipboard text and increment cell text without importing Qt |
 | `validate.py` | Build ibek's IOC model and return `Problem` objects |
 | `gui/commands.py` | Own the `DocumentModel` and its `QUndoStack`; implement undoable changes |
-| `gui/table_model.py` | Present one entity type as rows and parameters as columns |
+| `gui/table_model.py` | Present a run of one entity type (`BlockTableModel`) as rows and parameters as columns |
 | `gui/delegates.py` | Create text editors and drop-downs for cells |
 | `gui/table_view.py` | Handle clipboard, fill, row actions and keyboard events |
+| `gui/page_view.py` | Lay out a table per run of one type on one page; drag a handle to move a block |
 | `gui/order_view.py` | List every entity in file order; drag to move one anywhere |
 | `gui/main_window.py` | Assemble the window; handle files, menus and problem navigation |
 
@@ -62,7 +63,7 @@ flowchart TD
     Instance --> Document["Load YAML, or create a new document"]
     Local --> Model["DocumentModel"]
     Document --> Model
-    Model --> Tables["Tables, type list and undo history"]
+    Model --> Tables["Page of tables, entity order and undo history"]
 ```
 
 `load_catalogue()` selects sources in this order: explicit definitions,
@@ -143,10 +144,10 @@ Keep these rules when adding features:
   and does not itself change the document.
 - Find entity rows **by identity** (`is`, `index_of`, `row_of`). Two new entities
   can be equal dictionaries while representing different rows.
-- `Document.entities` determines startup order. `DocumentModel.type_order`
-  is the table order: each type's first appearance in the file, with empty
-  tables kept in place, recomputed on every structure change. Moving a table
-  regroups the file through an undo command so the two stay consistent.
+- `Document.entities` determines startup order, and the page's tables are its
+  runs. `DocumentModel.type_order` only places types that have an empty table
+  and no entities yet; it is recomputed on every structure change. Moving a
+  table is a `SetOrder` command on the whole entity list.
 - Structure changes reset table models. Drag handlers defer changes until Qt
   has finished handling its own move signal.
 - Commands derive from `Command`. After an undo, or a redo other than the
@@ -212,7 +213,15 @@ behind them has changed.
   a `latest` tag is always checked. For the same reason, caches from older
   versions stay usable, and `--generic-ioc` still offers the checkout's
   modules, with a warning, when its base image can't be fetched.
-- **One table per type, but the file order is free.** The order of
+- **One page of tables, a table per run.** The page shows every table at
+  once, in file order, with a grab handle each, so moving a table and seeing
+  the startup order are the same thing. A table is one run of consecutive
+  entities of a type (`BlockTableModel`), found again after each structure
+  change from any entity it held, so an insert next to it, or a move that
+  makes two runs touch, joins it up. The page rebuilds its sections only when
+  the runs change. This replaced a type list and a single table, which hid
+  every table but one and made an undo in another table look like nothing.
+- **The file order is free.** The order of
   `entities` is the IOC's startup order, and some IOCs need types interleaved,
   for example a device's port, then the device, then the next port. xeb kept
   each type together, and so did this editor at first; it regrouped

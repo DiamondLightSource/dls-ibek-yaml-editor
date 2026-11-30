@@ -107,6 +107,15 @@ class DocumentModel(QObject):
                 text += " and group by type"
             self.stack.push(Reorder(self, order, text))
 
+    def set_order(
+        self, entities: list[CommentedMap], text: str, shown: CommentedMap | None
+    ) -> None:
+        """Put the same entities in a new order, e.g. to move a block of them."""
+        if any(
+            a is not b for a, b in zip(entities, self.document.entities, strict=True)
+        ):
+            self.stack.push(SetOrder(self, entities, text, shown))
+
     def group_by_type(self) -> None:
         """Keep each type's entities together, as xeb does."""
         if not self.is_grouped():
@@ -295,4 +304,29 @@ class Reorder(Command):
     def _undo(self) -> None:
         self.model.type_order[:] = self.old_order
         self.model.document.reorder(self.old_entities)
+        self.model.structureChanged.emit()
+
+
+class SetOrder(Command):
+    """Put the entities in a new order; ``entity`` is the one to show."""
+
+    def __init__(
+        self,
+        model: DocumentModel,
+        entities: list[CommentedMap],
+        text: str,
+        entity: CommentedMap | None,
+    ):
+        super().__init__(text)
+        self.model = model
+        self.entity = entity
+        self.order = list(entities)
+        self.old = list(model.document.entities)
+
+    def _redo(self) -> None:
+        self.model.document.reorder(self.order)
+        self.model.structureChanged.emit()
+
+    def _undo(self) -> None:
+        self.model.document.reorder(self.old)
         self.model.structureChanged.emit()

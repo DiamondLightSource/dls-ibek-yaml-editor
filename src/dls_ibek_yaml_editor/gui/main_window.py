@@ -8,14 +8,13 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import cast
 
-from PySide6.QtCore import QEventLoop, QModelIndex, QSize, Qt, QTimer
+from PySide6.QtCore import QEventLoop, QSize, Qt, QTimer
 from PySide6.QtGui import (
     QAction,
     QCloseEvent,
     QKeySequence,
 )
 from PySide6.QtWidgets import (
-    QAbstractItemView,
     QApplication,
     QDockWidget,
     QFileDialog,
@@ -38,6 +37,7 @@ from ..service import Instance, find_instance, load_catalogue, open_document
 from ..validate import Problem, validate
 from .commands import DocumentModel
 from .order_view import OrderList
+from .page_view import PageView, Section
 from .table_model import EntityTableModel
 from .table_view import TableView
 
@@ -76,23 +76,19 @@ class MainWindow(QMainWindow):
         self.sources = sources or Sources()
         self.instance = Instance(None)
         self.model: DocumentModel | None = None
-        self.tables: dict[str, EntityTableModel] = {}
         self.type_name: str | None = None
         self.problems: list[Problem] = []
         # the entity each problem was found on: positions change with edits
         self._problem_entities: list[CommentedMap | None] = []
         self._dialogs: list[QWidget] = []
 
-        self.table_view = TableView(self)
-        self.setCentralWidget(self.table_view)
-
-        # the tables, in order of first appearance; drag to reorder, as in xeb
-        self.type_list = QListWidget(self)
-        self.type_list.setDragDropMode(QAbstractItemView.DragDropMode.InternalMove)
-        self.type_list.setDefaultDropAction(Qt.DropAction.MoveAction)
-        self.type_list.currentTextChanged.connect(self._on_type_selected)
-        self.type_list.model().rowsMoved.connect(self._on_types_dropped)
-        self.dock_types = self._dock("Entity types", self.type_list)
+        # every table on one page, in file order, each with a grab handle
+        self.page = PageView(self)
+        self.page.rebuilt.connect(self._on_page_rebuilt)
+        self.setCentralWidget(self.page)
+        # what the Edit menu acts on when no table has focus
+        self._no_table = TableView(self)
+        self._no_table.hide()
 
         # every entity in file order: the startup order, and where to interleave
         self.order_list = OrderList(self, self.show_entity)
@@ -112,6 +108,12 @@ class MainWindow(QMainWindow):
         self._make_menus()
         self.resize(QSize(1300, 650))
         self._update_title()
+
+    @property
+    def table_view(self) -> TableView:
+        """The table the Edit menu acts on: the one that last had focus."""
+        section = self.page.current
+        return section.view if section is not None else self._no_table
 
     def _dock(self, title: str, widget: QWidget) -> QDockWidget:
         dock = QDockWidget(title, self)
@@ -147,19 +149,24 @@ class MainWindow(QMainWindow):
         self._action(file, "Quit", self.close, "Ctrl+Q")
 
         edit = self.menu_edit = bar.addMenu("&Edit")
-        view = self.table_view
-        self._action(edit, "Insert Row", view.insert_row, "Ctrl+I")
-        self._action(edit, "Insert Row Under", lambda: view.insert_row(True), "Ctrl+U")
-        self._action(edit, "Remove Row", view.remove_rows)
-        edit.addSeparator()
-        self._action(edit, "Cut", view.cut, "Ctrl+X")
-        self._action(edit, "Copy", view.copy, "Ctrl+C", "Ctrl+Ins")
-        self._action(edit, "Paste", view.paste, "Ctrl+V", "Shift+Ins")
-        self._action(edit, "Clear", view.clear, "Ctrl+D")
-        edit.addSeparator()
-        self._action(edit, "Fill Cells", view.fill, "Ctrl+L")
+
+        def view() -> TableView:  # the table with focus when the action runs
+            return self.table_view
+
+        self._action(edit, "Insert Row", self.insert_row, "Ctrl+I")
         self._action(
-            edit, "Fill Cells and Increment", lambda: view.fill(True), "Ctrl+R"
+            edit, "Insert Row Under", lambda: self.insert_row(under=True), "Ctrl+U"
+        )
+        self._action(edit, "Remove Row", lambda: view().remove_rows())
+        edit.addSeparator()
+        self._action(edit, "Cut", lambda: view().cut(), "Ctrl+X")
+        self._action(edit, "Copy", lambda: view().copy(), "Ctrl+C", "Ctrl+Ins")
+        self._action(edit, "Paste", lambda: view().paste(), "Ctrl+V", "Shift+Ins")
+        self._action(edit, "Clear", lambda: view().clear(), "Ctrl+D")
+        edit.addSeparator()
+        self._action(edit, "Fill Cells", lambda: view().fill(), "Ctrl+L")
+        self._action(
+            edit, "Fill Cells and Increment", lambda: view().fill(True), "Ctrl+R"
         )
         edit.addSeparator()
         self._action(edit, "Undo", self._undo, "Ctrl+Z")
@@ -173,7 +180,6 @@ class MainWindow(QMainWindow):
 
         windows = bar.addMenu("&View")
         for dock in (
-            self.dock_types,
             self.dock_order,
             self.dock_undo,
             self.dock_problems,
@@ -258,9 +264,7 @@ class MainWindow(QMainWindow):
     def set_document(
         self, instance: Instance, catalogue: Catalogue, document: Document
     ) -> None:
-        self.table_view.setModel(None)  # type: ignore[arg-type]
-        for table in self.tables.values():
-            table.deleteLater()
+        self.page.set_model(None)
         if self.model is not None:
             self.model.deleteLater()
         self.type_name = None
@@ -274,7 +278,7 @@ class MainWindow(QMainWindow):
         self.model.changeShown.connect(self._on_change_shown)
         self.undo_view.setStack(self.model.stack)
         self.order_list.set_model(self.model)
-        self.tables = {}
+        self.page.set_model(self.model)
         self._set_problems([], [])
         self.dock_problems.hide()
         self._populate_components()
@@ -296,82 +300,39 @@ class MainWindow(QMainWindow):
         self._update_title()
 
     def _on_structure(self) -> None:
-        if self.model is None:
-            return
-        document = self.model.document
-        names = list(self.model.type_order)
-        current = self.type_name
-        self.type_list.blockSignals(True)
-        self.type_list.clear()
-        for name in names:
-            item = QListWidgetItem(name)
-            entity_type = self.model.catalogue.get(name)
-            if entity_type is None:
-                item.setForeground(Qt.GlobalColor.darkRed)
-                item.setToolTip("Unknown to this generic IOC (read-only)")
-            else:
-                count = len(document.of_type(name))
-                item.setText(f"{name} ({count})")
-                item.setToolTip(entity_type.description)
-            item.setData(Qt.ItemDataRole.UserRole, name)
-            self.type_list.addItem(item)
-        self.type_list.blockSignals(False)
-        if current in names:
-            self._select_type_item(current)
-        elif names:
-            self.show_type(names[0])
-        else:
-            self.type_name = None
-            self.table_view.setModel(None)  # type: ignore[arg-type]
+        self.page.rebuild()
         self._update_title()
 
-    def _select_type_item(self, name: str) -> None:
-        for row in range(self.type_list.count()):
-            item = self.type_list.item(row)
-            if item.data(Qt.ItemDataRole.UserRole) == name:
-                self.type_list.blockSignals(True)
-                self.type_list.setCurrentRow(row)
-                self.type_list.blockSignals(False)
-                break
-
-    def _on_type_selected(self, _text: str) -> None:
-        item = self.type_list.currentItem()
-        if item is not None:  # pyright: ignore[reportUnnecessaryComparison]
-            self.show_type(item.data(Qt.ItemDataRole.UserRole))
+    def on_current_section(self, section: Section) -> None:
+        """The page's current table changed: it is what the Edit menu acts on."""
+        self.type_name = section.table.type_name
+        self.order_list.set_current_type(self.type_name)
 
     def show_type(self, name: str) -> None:
+        """Show the first table of a type, adding an empty one if it has none."""
         if self.model is None:
             return
-        if name not in self.model.type_order:
+        if self.page.show_type(name) is None:
             self.model.add_table(name)
-        table = self.tables.get(name)
-        if table is None:
-            table = EntityTableModel(self.model, name)
-            self.tables[name] = table
-            self._apply_problems(table)
-        self.type_name = name
-        self.table_view.setModel(table)
-        self.table_view.resizeColumnsToContents()
-        self._select_type_item(name)
-        self.order_list.set_current_type(name)
-        entity_type = self.model.catalogue.get(name)
-        self.dock_types.setWindowTitle(f"Entity types: {name}")
-        if entity_type:
-            self.table_view.setToolTip(entity_type.description)
+            self.page.show_type(name)
 
     def show_entity(self, entity: CommentedMap, key: str | None = None) -> None:
         if self.model is None:
             return
-        self.show_type(self.model.document.entity_type(entity))
-        table = self.table_view.table()
-        row = table.row_of(entity) if table is not None else None
-        if table is None or row is None:
-            return
-        column = table.columns.index(key) if key in table.columns else 0
-        index = table.index(row, column)
-        self.table_view.setCurrentIndex(index)
-        self.table_view.scrollTo(index)
+        self.page.show_entity(entity, key)
         self.order_list.select_entity(entity)
+
+    def insert_row(self, under: bool = False, at_end: bool = False) -> None:
+        view = self.table_view
+        if at_end:
+            view.clearSelection()
+        created = view.insert_row(under or at_end)
+        if created:  # the page may have rebuilt the table: show the new row
+            self.show_entity(created[0])
+
+    def _on_page_rebuilt(self) -> None:
+        for table in self.page.tables():
+            self._apply_problems(table)
 
     def _on_change_shown(self, entity: CommentedMap | None, key: str) -> None:
         """After an undo or redo, show the entity it changed, if it still exists."""
@@ -380,45 +341,21 @@ class MainWindow(QMainWindow):
         if any(e is entity for e in self.model.document.entities):
             self.show_entity(entity, key or None)
 
-    def _on_types_dropped(
-        self,
-        _parent: QModelIndex,
-        _start: int,
-        _end: int,
-        _dest: QModelIndex,
-        _row: int,
-    ) -> None:
-        order = [
-            self.type_list.item(row).data(Qt.ItemDataRole.UserRole)
-            for row in range(self.type_list.count())
-        ]
-        # rebuilding the list mid-drop is unsafe, so apply it afterwards
-        QTimer.singleShot(0, lambda: self._apply_type_order(order))
-
-    def _apply_type_order(self, order: list[str]) -> None:
-        if self.model is not None:
-            self.model.set_type_order(order)
-
     def move_table(self, step: int) -> None:
-        if self.model is None or self.type_name is None:
+        """Move the current table's entities up or down past the next table."""
+        section = self.page.current
+        if section is None:
             return
-        order = list(self.model.type_order)
-        position = order.index(self.type_name)
-        dest = position + step
-        if 0 <= dest < len(order):
-            order.insert(dest, order.pop(position))
-            self.model.set_type_order(order)
+        position = section.index()
+        self.page.move_block(position, position + (step if step < 0 else step + 1))
 
     def group_by_type(self) -> None:
         if self.model is not None:
             self.model.group_by_type()
 
     def remove_table(self) -> None:
-        if self.model is None or self.type_name is None:
-            return
-        name = self.type_name
-        self.type_name = None
-        self.model.remove_table(name)
+        if self.page.current is not None:
+            self.page.remove_section(self.page.current)
 
     # --------------------------------------------------------- validation
     def validate(self) -> list[Problem]:
@@ -464,9 +401,10 @@ class MainWindow(QMainWindow):
                 self.problem_list.addItem(item)
             if not self.problems:
                 self.problem_list.addItem("No problems: ibek accepts this ioc.yaml")
-        for table in self.tables.values():
+        for table in self.page.tables():
             self._apply_problems(table)
-        self.table_view.viewport().update()
+        for section in self.page.sections:
+            section.view.viewport().update()
 
     def _mark_stale(self) -> None:
         if self.problems:

@@ -67,12 +67,15 @@ missing definition directories are reported as errors.
 
 ## The window
 
-The layout follows xeb:
+Every table is on one scrolling page, top to bottom in file order. Rows are
+entities and columns are parameters, as in xeb.
 
-- **Left:** the entity types used in the file. Pick one to edit its table.
-  Rows are entities and columns are parameters.
+- **Each table** has a header with a grab handle (⠿), a collapse arrow, the
+  type and its count, **+** to add a row at its end and **✕** to remove it.
+  The table with the blue border is the one the Edit menu acts on.
 - **Entity order:** every entity in file order, in a dock on the left.
-- **Components menu:** adds a type.
+- **Components menu:** shows a type's table, adding an empty one if the file
+  has none.
 - **Undo stack:** in a dock on the left. There is one history for the whole
   file; undo and redo show the table and cell they change.
 
@@ -99,21 +102,24 @@ The Edit menu keeps xeb's commands and shortcuts:
 - Fill Cells and Increment (Ctrl+R), which turns `MOT.APTR03X` into
   `MOT.APTR04X`, `MOT.APTR05X`, …
 
-The order of `entities` is the IOC's startup order. A type's entities don't
-have to be together: a file can interleave types (port A, motor on A, port B,
-motor on B), and it is opened and saved in its own order. Each type still has
-one table, and the type list is in order of each type's first entity.
+The order of `entities` is the IOC's startup order, and the page follows it.
+A type's entities don't have to be together: a file can interleave types (port
+A, motor on A, port B, motor on B), and it is opened and saved in its own
+order. Each run of consecutive entities of one type is its own table, so an
+interleaved type appears in more than one table and the page reads like the
+file. A file that keeps each type together looks like xeb's tables, stacked.
 
+- Drag a table's handle to move its entities as a block; a line shows where
+  they will go. Dropping them next to a table of the same type joins the two.
+  Components > Move Table Up/Down does the same one table at a time.
+- Drag a row header to reorder entities within a table. Inserted rows go next
+  to the row they were inserted at, in the same table.
 - **Entity order** lists every entity, numbered, in file order. The current
-  table's entities are bold and commented-out ones grey. Drag an entity to move
-  it anywhere in the file; click it to show it in its table.
-- Drag a row header to move an entity to another row's place in the file.
-  Inserted rows go next to the row they were inserted at. The first entity of a
-  new table goes after the last entity of the tables listed before it.
-- **Components > Group Entities by Type** keeps each type's entities together,
-  as xeb does, in the order of the type list. Dragging a type in the list, or
-  Components > Move Table Up/Down, moves a whole table, so it groups the file
-  too. Removing a table leaves the rest of the order alone.
+  table's type is bold and commented-out entities are grey. Drag an entity to
+  move it anywhere in the file, including into another table; click it to
+  show it.
+- **Components > Group Entities by Type** joins each type's tables into one,
+  as xeb keeps them. Removing a table removes only that table's entities.
 
 All of these can be undone, and nothing is written until you save. ibek needs
 an entity to come before anything that refers to its id, and validation

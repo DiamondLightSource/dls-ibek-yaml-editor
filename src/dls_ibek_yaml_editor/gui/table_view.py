@@ -15,6 +15,7 @@ from PySide6.QtCore import (
 )
 from PySide6.QtGui import QContextMenuEvent, QKeyEvent
 from PySide6.QtWidgets import QAbstractItemView, QApplication, QTableView
+from ruamel.yaml.comments import CommentedMap
 
 from ..document import COMMENTED
 from ..table_text import CELLS_MIME, decode_cells, encode_tsv, increment_text
@@ -189,10 +190,11 @@ class TableView(QTableView):
                         table.setData(cell, text)
         stack.endMacro()
 
-    def insert_row(self, under: bool = False) -> None:
+    def insert_row(self, under: bool = False) -> list[CommentedMap]:
+        """Insert rows at (or under) the selection; returns the new entities."""
         table = self.table()
         if table is None or not table.editable:
-            return
+            return []
         cells, row0, _, row1, _ = self._bounds()
         if cells:
             count = row1 - row0 + 1
@@ -204,6 +206,7 @@ class TableView(QTableView):
         first = table.row_of(created[0]) if created else None
         if first is not None:
             self.selectRow(first)
+        return created
 
     def remove_rows(self) -> None:
         table = self.table()
