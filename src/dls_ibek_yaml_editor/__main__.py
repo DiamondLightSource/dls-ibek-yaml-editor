@@ -55,6 +55,14 @@ def edit(
             "instead of using the cached entity definitions",
         ),
     ] = False,
+    single_page: Annotated[
+        bool,
+        typer.Option(
+            "--single-page/--one-table",
+            help="Show every table on one page, or one table at a time as in "
+            "xeb (View > Single Page switches while running)",
+        ),
+    ] = True,
     list_entities: Annotated[
         bool,
         typer.Option(
@@ -94,7 +102,9 @@ def edit(
     except ImportError as exc:
         typer.echo(f"Cannot start the GUI: {exc}", err=True)
         raise typer.Exit(1) from exc
-    raise typer.Exit(run(target, Sources(image, generic_ioc, defs, refresh)))
+    raise typer.Exit(
+        run(target, Sources(image, generic_ioc, defs, refresh, single_page))
+    )
 
 
 def _report(

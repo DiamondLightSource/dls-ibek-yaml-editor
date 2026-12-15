@@ -31,23 +31,31 @@ def application() -> Iterator[QApplication]:
     app.processEvents()
 
 
-@pytest.fixture
+@pytest.fixture(params=["tables", "page"])
 def window(
-    monkeypatch: pytest.MonkeyPatch, application: QApplication
+    request: pytest.FixtureRequest,
+    monkeypatch: pytest.MonkeyPatch,
+    application: QApplication,
 ) -> Iterator[MainWindow]:
+    """A window in each layout: one table at a time, and the single page."""
     app = application
     # never block on a dialog
     for name in ("warning", "question", "information"):
         monkeypatch.setattr(
             QMessageBox, name, lambda *a, **k: QMessageBox.StandardButton.Save
         )
-    win = MainWindow(Sources(defs=DEFS))
+    win = MainWindow(Sources(defs=DEFS, single_page=request.param == "page"))
     yield win
     win.model = None  # skip the unsaved-changes prompt
     win.close()
     win.deleteLater()
     QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
     app.processEvents()
+
+
+# for tests of one layout only
+TABLES = pytest.mark.parametrize("window", ["tables"], indirect=True)
+PAGE = pytest.mark.parametrize("window", ["page"], indirect=True)
 
 
 def _select(window: MainWindow, cells: list[tuple[int, int]]) -> None:
@@ -70,6 +78,7 @@ def _sections(window: MainWindow) -> list[tuple[str, int]]:
     return [(s.table.type_name, s.table.rowCount()) for s in window.page.sections]
 
 
+@PAGE
 def test_open_shows_tables_in_file_order(window: MainWindow, service: Path):
     assert window.load(service)
     sections = _sections(window)
@@ -219,6 +228,7 @@ def _types(window: MainWindow) -> list[str]:
     return [document.entity_type(e) for e in document.entities]
 
 
+@PAGE
 def test_interleaved_file_keeps_its_order(window: MainWindow, service: Path):
     _interleave(service)
     text = (service / "config" / "ioc.yaml").read_text()
@@ -271,6 +281,7 @@ def test_order_list_moves_an_entity_between_other_types(
     assert document.dumps() == (service / "config" / "ioc.yaml").read_text()
 
 
+@PAGE
 def test_insert_in_a_later_table_stays_there(window: MainWindow, service: Path):
     _interleave(service)
     window.load(service)
@@ -287,6 +298,95 @@ def test_insert_in_a_later_table_stays_there(window: MainWindow, service: Path):
     assert window.table_view.currentIndex().row() == 1
 
 
+@TABLES
+def test_open_shows_types_in_file_order(window: MainWindow, service: Path):
+    assert window.load(service)
+    names = [
+        window.type_list.item(i).data(256) for i in range(window.type_list.count())
+    ]
+    assert names[0] == "epics.EpicsEnvSet"
+    assert names[-1] == "motorPLC.NX102_MotorAxisSpare"
+    assert len(window.model.type_order) == 6  # type: ignore[union-attr]
+    assert window.windowTitle().endswith("ioc.yaml[*]")
+
+
+@TABLES
+def test_interleaved_file_is_one_table_per_type(window: MainWindow, service: Path):
+    _interleave(service)
+    text = (service / "config" / "ioc.yaml").read_text()
+    window.load(service)
+    model = window.model
+    assert model is not None
+    assert _types(window)[-1] == "epics.EpicsEnvSet"
+    assert not window.isWindowModified()
+    assert model.document.dumps() == text
+    # one table for the type, holding both places it appears
+    assert model.type_order[0] == "epics.EpicsEnvSet"
+    window.show_type("epics.EpicsEnvSet")
+    table = window.table_view.table()
+    assert table is not None
+    assert table.rowCount() == 3
+    assert window.order_list.count() == len(model.document.entities)
+
+
+@TABLES
+def test_row_moves_and_inserts_keep_interleaving(window: MainWindow, service: Path):
+    _interleave(service)
+    window.load(service)
+    model = window.model
+    assert model is not None
+    window.show_type("epics.EpicsEnvSet")
+    table = window.table_view.table()
+    assert table is not None
+    moved = table.entity(2)  # the one at the end of the file
+    table.move_row(2, 0)
+    assert model.document.entities[0] is moved
+    assert _types(window)[-1] != "epics.EpicsEnvSet"
+    model.stack.undo()
+    # a row inserted under the last one goes after it, at the end of the file
+    window.table_view.setCurrentIndex(table.index(2, 0))
+    window.table_view.insert_row(True)
+    assert _types(window)[-2:] == ["epics.EpicsEnvSet"] * 2
+
+
+@TABLES
+def test_move_table_in_interleaved_file_groups_it(window: MainWindow, service: Path):
+    _interleave(service)
+    window.load(service)
+    model = window.model
+    assert model is not None
+    window.show_type("motorPLC.NX102_MotorAxisSpare")
+    window.move_table(-1)
+    assert model.stack.undoText() == "Move Table and group by type"
+    assert model.is_grouped()
+
+
+@TABLES
+def test_switching_layout_keeps_the_current_cell(window: MainWindow, service: Path):
+    _interleave(service)
+    window.load(service)
+    model = window.model
+    assert model is not None
+    entity = model.document.entities[-1]  # in the second EpicsEnvSet run
+    window.show_entity(entity, "value")
+    window.set_single_page(True)
+    assert window.central.currentWidget() is window.page
+    assert window.dock_types.isHidden()
+    assert window.page.current is window.page.sections[-1]
+    table = window.table_view.table()
+    assert table is not None
+    index = window.table_view.currentIndex()
+    assert table.rows[index.row()] is entity
+    assert table.columns[index.column()] == "value"
+    window.set_single_page(False)
+    assert window.central.currentWidget() is window.classic_view
+    assert not window.page.sections
+    table = window.table_view.table()
+    assert table is not None and table.type_name == "epics.EpicsEnvSet"
+    assert table.rows[window.table_view.currentIndex().row()] is entity
+    assert window.action_single_page.isChecked() is False
+
+
 def test_remove_table_keeps_interleaving(window: MainWindow, service: Path):
     _interleave(service)
     window.load(service)
@@ -297,6 +397,7 @@ def test_remove_table_keeps_interleaving(window: MainWindow, service: Path):
     assert _types(window)[-1] == "epics.EpicsEnvSet"
 
 
+@PAGE
 def test_dragging_a_table_moves_its_block(window: MainWindow, service: Path):
     _interleave(service)
     window.load(service)
@@ -314,6 +415,7 @@ def test_dragging_a_table_moves_its_block(window: MainWindow, service: Path):
     assert _sections(window)[controller][0] == "motorPLC.NX102_MotorController"
 
 
+@PAGE
 def test_dropping_next_to_the_same_type_joins_tables(window: MainWindow, service: Path):
     _interleave(service)
     window.load(service)
@@ -327,6 +429,7 @@ def test_dropping_next_to_the_same_type_joins_tables(window: MainWindow, service
     assert len(window.page.sections) == 7
 
 
+@PAGE
 def test_collapsed_table_stays_collapsed(window: MainWindow, service: Path):
     window.load(service)
     section = window.page.sections[1]
@@ -338,6 +441,7 @@ def test_collapsed_table_stays_collapsed(window: MainWindow, service: Path):
     assert not window.page.sections[1].collapsed
 
 
+@PAGE
 def test_new_table_is_an_empty_section(window: MainWindow, service: Path):
     window.load(service)
     window.show_type("epics.StartupCommand")
@@ -727,3 +831,31 @@ def test_an_edit_does_not_move_the_view(window: MainWindow, service: Path):
     table.setData(table.index(0, _column(window, "ADDR")), "99")
     current = window.table_view.currentIndex()
     assert (current.row(), current.column()) == (1, 2)
+
+
+@PAGE
+def test_colour_scheme_is_remembered(
+    window: MainWindow, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+):
+    from PySide6.QtCore import QSettings
+
+    from dls_ibek_yaml_editor.gui import colour_scheme
+
+    path = str(tmp_path / "settings.ini")
+    monkeypatch.setattr(
+        colour_scheme, "settings", lambda: QSettings(path, QSettings.Format.IniFormat)
+    )
+    assert colour_scheme.saved_scheme() is colour_scheme.Scheme.SYSTEM
+    try:
+        window.scheme_actions[colour_scheme.Scheme.DARK].trigger()
+        assert colour_scheme.saved_scheme() is colour_scheme.Scheme.DARK
+        assert window.scheme_actions[colour_scheme.Scheme.DARK].isChecked()
+        palette = QApplication.palette()
+        assert palette.color(palette.ColorRole.Base).lightness() < 100
+        window.scheme_actions[colour_scheme.Scheme.LIGHT].trigger()
+        assert not window.scheme_actions[colour_scheme.Scheme.DARK].isChecked()
+        palette = QApplication.palette()
+        assert palette.color(palette.ColorRole.Base).lightness() > 200
+    finally:
+        window.set_scheme(colour_scheme.Scheme.SYSTEM)
+    assert colour_scheme.saved_scheme() is colour_scheme.Scheme.SYSTEM

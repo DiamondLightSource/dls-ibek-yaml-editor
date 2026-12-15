@@ -32,6 +32,7 @@ Requires Python 3.13 or later and a desktop environment that can run Qt.
 uvx dls-ibek-yaml-editor services/fe99i-mo-ioc-01            # edit, or create a new instance
 uvx dls-ibek-yaml-editor services/fe99i-mo-ioc-01 --validate # check it with ibek
 uvx dls-ibek-yaml-editor services/fe99i-mo-ioc-01 --list-entities
+uvx dls-ibek-yaml-editor services/fe99i-mo-ioc-01 --one-table # xeb's layout
 ```
 
 The argument can be any of these:
@@ -67,12 +68,24 @@ missing definition directories are reported as errors.
 
 ## The window
 
-Every table is on one scrolling page, top to bottom in file order. Rows are
-entities and columns are parameters, as in xeb.
+Rows are entities and columns are parameters, as in xeb. There are two
+layouts; **View > Single Page** switches between them while running, and
+`--one-table` starts in the second.
 
-- **Each table** has a header with a grab handle (⠿), a collapse arrow, the
-  type and its count, **+** to add a row at its end and **✕** to remove it.
-  The table with the blue border is the one the Edit menu acts on.
+- **Single page** (the default): every table is on one scrolling page, top to bottom in file
+  order. Each has a header with a grab handle (⠿), a collapse arrow, the type
+  and its count, **+** to add a row at its end and **✕** to remove it. The
+  table with the blue border is the one the Edit menu acts on.
+- **One table at a time**, as in xeb: **Entity types** lists the tables in a
+  dock on the left, with the number of entities in each. Click one to show
+  it; drag one to reorder the tables.
+
+**View > Colour Scheme** picks Light, Dark, or System, which follows the
+desktop. The choice is remembered in
+`~/.config/DiamondLightSource/dls-ibek-yaml-editor.conf`.
+
+Both layouts have:
+
 - **Entity order:** every entity in file order, in a dock on the left.
 - **Components menu:** shows a type's table, adding an empty one if the file
   has none.
@@ -102,24 +115,29 @@ The Edit menu keeps xeb's commands and shortcuts:
 - Fill Cells and Increment (Ctrl+R), which turns `MOT.APTR03X` into
   `MOT.APTR04X`, `MOT.APTR05X`, …
 
-The order of `entities` is the IOC's startup order, and the page follows it.
-A type's entities don't have to be together: a file can interleave types (port
-A, motor on A, port B, motor on B), and it is opened and saved in its own
-order. Each run of consecutive entities of one type is its own table, so an
-interleaved type appears in more than one table and the page reads like the
-file. A file that keeps each type together looks like xeb's tables, stacked.
+The order of `entities` is the IOC's startup order. A type's entities don't
+have to be together: a file can interleave types (port A, motor on A, port B,
+motor on B), and it is opened and saved in its own order.
 
-- Drag a table's handle to move its entities as a block; a line shows where
-  they will go. Dropping them next to a table of the same type joins the two.
-  Components > Move Table Up/Down does the same one table at a time.
+- **One table at a time**, a type's table holds all its entities wherever
+  they are in the file, and the type list is in order of first appearance.
+  Moving a table (by dragging it in the list, or Components > Move Table
+  Up/Down) groups the file by type, as xeb keeps it.
+- **On the single page**, each run of consecutive entities of one type is its
+  own table, so an interleaved type appears in more than one table and the
+  page reads like the file. Drag a table's handle to move its entities as a
+  block; a line shows where they will go. Dropping them next to a table of
+  the same type joins the two. Components > Move Table Up/Down does the same
+  one table at a time.
 - Drag a row header to reorder entities within a table. Inserted rows go next
   to the row they were inserted at, in the same table.
 - **Entity order** lists every entity, numbered, in file order. The current
   table's type is bold and commented-out entities are grey. Drag an entity to
   move it anywhere in the file, including into another table; click it to
   show it.
-- **Components > Group Entities by Type** joins each type's tables into one,
-  as xeb keeps them. Removing a table removes only that table's entities.
+- **Components > Group Entities by Type** puts each type's entities
+  together, as xeb keeps them. On the page, removing a table removes only that
+  table's entities.
 
 All of these can be undone, and nothing is written until you save. ibek needs
 an entity to come before anything that refers to its id, and validation

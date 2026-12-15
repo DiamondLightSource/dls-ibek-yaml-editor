@@ -22,6 +22,7 @@ Index = QModelIndex | QPersistentModelIndex
 REQUIRED = QColor(255, 200, 200)
 PROBLEM = QColor(255, 170, 120)
 DEFAULT = QColor(140, 140, 140)
+PROBLEM_TEXT = QColor(0, 0, 0)
 # xeb's colours for a commented-out row
 DISABLED = QColor(160, 180, 220)
 DISABLED_TEXT = QColor(80, 100, 140)
@@ -126,6 +127,8 @@ class EntityTableModel(QAbstractTableModel):
                 return QBrush(DISABLED_TEXT)
             if value is MISSING:
                 return QBrush(DEFAULT)
+            if problems:  # dark text on the pale background, in either scheme
+                return QBrush(PROBLEM_TEXT)
         if role == Qt.ItemDataRole.FontRole and value is MISSING:
             font = QFont()
             font.setItalic(True)
@@ -157,6 +160,8 @@ class EntityTableModel(QAbstractTableModel):
             if problems:
                 return QBrush(PROBLEM)
             return QBrush(DISABLED) if disabled else None
+        if role == Qt.ItemDataRole.ForegroundRole:
+            return QBrush(PROBLEM_TEXT if problems else DISABLED_TEXT)
         if role == Qt.ItemDataRole.ToolTipRole:
             return "\n".join([*problems, DISABLED_TIP])
         return None

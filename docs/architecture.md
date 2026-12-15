@@ -40,12 +40,13 @@ without a display or Qt system libraries.
 | `table_text.py` | Encode clipboard text and increment cell text without importing Qt |
 | `validate.py` | Build ibek's IOC model and return `Problem` objects |
 | `gui/commands.py` | Own the `DocumentModel` and its `QUndoStack`; implement undoable changes |
-| `gui/table_model.py` | Present a run of one entity type (`BlockTableModel`) as rows and parameters as columns |
+| `gui/table_model.py` | Present one entity type (`EntityTableModel`), or one run of it (`BlockTableModel`), as rows and parameters as columns |
 | `gui/delegates.py` | Create text editors and drop-downs for cells |
 | `gui/table_view.py` | Handle clipboard, fill, row actions and keyboard events |
 | `gui/page_view.py` | Lay out a table per run of one type on one page; drag a handle to move a block |
+| `gui/colour_scheme.py` | Apply and remember the Light, Dark or System colour scheme |
 | `gui/order_view.py` | List every entity in file order; drag to move one anywhere |
-| `gui/main_window.py` | Assemble the window; handle files, menus and problem navigation |
+| `gui/main_window.py` | Assemble the window and switch layouts; handle files, menus and problem navigation |
 
 ## Opening a document
 
@@ -63,7 +64,7 @@ flowchart TD
     Instance --> Document["Load YAML, or create a new document"]
     Local --> Model["DocumentModel"]
     Document --> Model
-    Model --> Tables["Page of tables, entity order and undo history"]
+    Model --> Tables["Tables (one at a time, or on one page), entity order and undo history"]
 ```
 
 `load_catalogue()` selects sources in this order: explicit definitions,
@@ -144,10 +145,15 @@ Keep these rules when adding features:
   and does not itself change the document.
 - Find entity rows **by identity** (`is`, `index_of`, `row_of`). Two new entities
   can be equal dictionaries while representing different rows.
-- `Document.entities` determines startup order, and the page's tables are its
-  runs. `DocumentModel.type_order` only places types that have an empty table
-  and no entities yet; it is recomputed on every structure change. Moving a
-  table is a `SetOrder` command on the whole entity list.
+- `Document.entities` determines startup order. On the page, the tables are
+  its runs; one table at a time, a table is every entity of a type, in the
+  order of `DocumentModel.type_order`, which is recomputed from first
+  appearances on every structure change and also places types that have an
+  empty table. Moving a table on the page is a `SetOrder` command on the whole
+  entity list; in the type list it is `set_type_order`, which groups the type.
+- Both layouts live in `MainWindow`, which checks `single_page` wherever they
+  differ. Only the shown layout holds table models: switching drops the other
+  one's and keeps the current cell.
 - Structure changes reset table models. Drag handlers defer changes until Qt
   has finished handling its own move signal.
 - Commands derive from `Command`. After an undo, or a redo other than the
@@ -219,8 +225,10 @@ behind them has changed.
   entities of a type (`BlockTableModel`), found again after each structure
   change from any entity it held, so an insert next to it, or a move that
   makes two runs touch, joins it up. The page rebuilds its sections only when
-  the runs change. This replaced a type list and a single table, which hid
-  every table but one and made an undo in another table look like nothing.
+  the runs change. It sits beside the original xeb layout, a type list and a
+  single table, rather than replacing it: the type list is the smaller step
+  from xeb, the page shows the order. The page is the default; `--one-table`
+  picks the type list at start-up and View > Single Page switches while running.
 - **The file order is free.** The order of
   `entities` is the IOC's startup order, and some IOCs need types interleaved,
   for example a device's port, then the device, then the next port. xeb kept
