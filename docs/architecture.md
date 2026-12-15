@@ -45,6 +45,7 @@ without a display or Qt system libraries.
 | `gui/table_view.py` | Handle clipboard, fill, row actions and keyboard events |
 | `gui/page_view.py` | Lay out a table per run of one type on one page; drag a handle to move a block |
 | `gui/colour_scheme.py` | Apply and remember the Light, Dark or System colour scheme |
+| `gui/chooser.py` | List a services repository's IOCs (`find_services`) to choose one to open |
 | `gui/order_view.py` | List every entity in file order; drag to move one anywhere |
 | `gui/main_window.py` | Assemble the window and switch layouts; handle files, menus and problem navigation |
 

@@ -36,8 +36,15 @@ from ruamel.yaml.comments import CommentedMap
 
 from ..catalogue import Catalogue
 from ..document import COMMENTED, Document
-from ..service import Instance, find_instance, load_catalogue, open_document
+from ..service import (
+    Instance,
+    find_instance,
+    find_services,
+    load_catalogue,
+    open_document,
+)
 from ..validate import Problem, validate
+from .chooser import ServiceChooser
 from .colour_scheme import Scheme, apply_scheme, saved_scheme
 from .commands import DocumentModel
 from .order_view import OrderList
@@ -89,6 +96,8 @@ class MainWindow(QMainWindow):
         self._dialogs: list[QWidget] = []
 
         self.single_page = self.sources.single_page
+        # the services repository to choose IOCs from, once one is known
+        self.repo: Path | None = None
 
         # the original layout: one table at a time, chosen from a list of types
         self.tables: dict[str, EntityTableModel] = {}
@@ -165,6 +174,9 @@ class MainWindow(QMainWindow):
         file = bar.addMenu("&File")
         self._action(file, "New...", self.new, "Ctrl+N")
         self._action(file, "Open...", self.open_dialog, "Ctrl+O")
+        self._action(
+            file, "Open IOC from Repository...", self.choose_ioc, "Ctrl+Shift+O"
+        )
         self._action(file, "Reload", self.reload)
         self._action(file, "Save", self.save, "Ctrl+S")
         self._action(file, "Save As...", self.save_as)
@@ -323,6 +335,9 @@ class MainWindow(QMainWindow):
         self.model.structureChanged.connect(self._on_structure)
         self.model.changeShown.connect(self._on_change_shown)
         self.undo_view.setStack(self.model.stack)
+        if instance.service_dir is not None:
+            # File > Open IOC from Repository offers this IOC's neighbours
+            self.repo = instance.service_dir.parent
         self.order_list.set_model(self.model)
         if self.single_page:
             self.page.set_model(self.model)
@@ -711,6 +726,37 @@ class MainWindow(QMainWindow):
                 return
         self.load(Path(folder))
 
+    def choose_ioc(self, root: Path | None = None) -> bool:
+        """Pick an IOC from a services repository and open it.
+
+        Uses ``root``, else the repository of the IOC that is open, else asks
+        for one. Returns whether an IOC was opened.
+        """
+        root = root or self.repo
+        if root is None or not find_services(root):
+            folder = QFileDialog.getExistingDirectory(
+                self, "Choose a services repository", str(root or Path.cwd())
+            )
+            if not folder:
+                return False
+            root = Path(folder)
+        services = find_services(root)
+        if not services:
+            QMessageBox.warning(
+                self,
+                "No services",
+                f"{root} has no service directories, in a services folder or "
+                "in itself.",
+            )
+            return False
+        self.repo = root
+        dialog = ServiceChooser(self, root, services)
+        if not dialog.exec() or dialog.chosen is None:
+            return False
+        if not self._prompt_unsaved():
+            return False
+        return self.load(dialog.chosen.path)
+
     def open_dialog(self) -> None:
         if not self._prompt_unsaved():
             return
@@ -789,7 +835,11 @@ def run(target: Path | None, sources: Sources) -> int:
     window = MainWindow(sources)
     window.set_scheme(saved_scheme(), save=False)
     window.show()
-    if target is not None or sources.given():
+    # a services repository, or no target from inside one: choose an IOC
+    root = target if target is not None else (None if sources.given() else Path())
+    if root is not None and root.is_dir() and find_services(root):
+        QTimer.singleShot(0, lambda: window.choose_ioc(root))
+    elif target is not None or sources.given():
         # once the window has been drawn, so it isn't black while loading.
         # With no target, an untitled instance gets the given entity source.
         QTimer.singleShot(0, lambda: window.load(target))

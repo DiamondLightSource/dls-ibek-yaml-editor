@@ -2,7 +2,12 @@ from pathlib import Path
 
 import pytest
 
-from dls_ibek_yaml_editor.service import find_instance, load_catalogue, open_document
+from dls_ibek_yaml_editor.service import (
+    find_instance,
+    find_services,
+    load_catalogue,
+    open_document,
+)
 
 from .conftest import DEFS, IMAGE
 
@@ -43,3 +48,22 @@ def test_instance_support_yaml_is_added(service: Path):
 def test_no_image(tmp_path: Path):
     with pytest.raises(ValueError):
         load_catalogue(find_instance(None))
+
+
+def test_find_services_in_a_repository(tmp_path: Path, service: Path):
+    repo = tmp_path / "repo"
+    services = repo / "services"
+    services.mkdir(parents=True)
+    service.rename(services / service.name)
+    (services / "values.yaml").write_text("shared: true\n")  # not a service
+    opis = services / "epics-opis"
+    opis.mkdir()
+    (opis / "values.yaml").write_text("{}\n")
+    (services / "notes").mkdir()
+    found = find_services(repo)
+    assert [s.name for s in found] == ["epics-opis", "fe99i-mo-ioc-01"]
+    assert found[0].image is None and not found[0].has_ioc_yaml()
+    assert found[1].image is not None and found[1].has_ioc_yaml()
+    assert [s.name for s in find_services(services)] == [s.name for s in found]
+    # an IOC's own directory is not a repository
+    assert find_services(services / service.name) == []

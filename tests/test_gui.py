@@ -859,3 +859,32 @@ def test_colour_scheme_is_remembered(
     finally:
         window.set_scheme(colour_scheme.Scheme.SYSTEM)
     assert colour_scheme.saved_scheme() is colour_scheme.Scheme.SYSTEM
+
+
+@PAGE
+def test_choose_ioc_from_a_repository(
+    window: MainWindow, service: Path, monkeypatch: pytest.MonkeyPatch
+):
+    from dls_ibek_yaml_editor.gui.chooser import ServiceChooser, split_image
+
+    services = service.parent / "repo" / "services"
+    services.mkdir(parents=True)
+    moved = services / service.name
+    service.rename(moved)
+    other = services / "fe99z-mo-ioc-01"
+    other.mkdir()
+    (other / "values.yaml").write_text((moved / "values.yaml").read_text())
+
+    def pick(dialog: ServiceChooser) -> int:
+        assert dialog.count.text() == "2 of 2 services"
+        dialog.filter.setText("fe99i")
+        assert dialog.visible_rows() == [0]
+        dialog.accept()
+        return 1
+
+    monkeypatch.setattr(ServiceChooser, "exec", pick)
+    assert window.choose_ioc(services.parent)
+    assert window.instance.service_dir == moved
+    assert window.repo == services
+    assert split_image("ghcr.io/x/ioc-foo-runtime:2024.1") == ("ioc-foo", "2024.1")
+    assert split_image("host:5050/ioc-foo") == ("ioc-foo", "")

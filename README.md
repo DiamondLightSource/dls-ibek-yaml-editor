@@ -30,6 +30,7 @@ Requires Python 3.13 or later and a desktop environment that can run Qt.
 
 ```sh
 uvx dls-ibek-yaml-editor services/fe99i-mo-ioc-01            # edit, or create a new instance
+uvx dls-ibek-yaml-editor .                                   # choose an IOC in this repository
 uvx dls-ibek-yaml-editor services/fe99i-mo-ioc-01 --validate # check it with ibek
 uvx dls-ibek-yaml-editor services/fe99i-mo-ioc-01 --list-entities
 uvx dls-ibek-yaml-editor services/fe99i-mo-ioc-01 --one-table # xeb's layout
@@ -40,6 +41,14 @@ The argument can be any of these:
 - a service directory
 - its `config` directory
 - an `ioc.yaml`
+- a services repository, or its `services` folder
+
+Given a services repository, or run with no argument from inside one, the
+tool lists its IOCs first: type to filter by name or generic IOC, then
+double-click one (or press Enter) to open it. Services with no IOC image, such
+as OPI or PVC services, are hidden unless you tick the box to show them.
+**File > Open IOC from Repository** (Ctrl+Shift+O) shows the list again, for
+the repository of the IOC that is open.
 
 If a service directory has no `config/ioc.yaml` yet, the tool starts a new
 instance and writes the file on the first save. The new file's `$schema`

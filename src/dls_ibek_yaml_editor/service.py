@@ -11,7 +11,14 @@ from . import catalogue as cat
 from .document import Document
 from .image import ImageRef, schema_url
 
-__all__ = ["Instance", "find_instance", "load_catalogue", "open_document"]
+__all__ = [
+    "Instance",
+    "Service",
+    "find_instance",
+    "find_services",
+    "load_catalogue",
+    "open_document",
+]
 
 
 @dataclass
@@ -36,6 +43,53 @@ def _is_service(folder: Path) -> bool:
         (folder / name).is_file()
         for name in ("values.yaml", "compose.yml", "compose.yaml")
     )
+
+
+@dataclass
+class Service:
+    """One service directory in a services repository."""
+
+    path: Path
+    image: str | None
+
+    @property
+    def name(self) -> str:
+        return self.path.name
+
+    @property
+    def ioc_yaml(self) -> Path:
+        return self.path / "config" / "ioc.yaml"
+
+    def has_ioc_yaml(self) -> bool:
+        return self.ioc_yaml.is_file()
+
+
+def _service_dirs(folder: Path) -> list[Path]:
+    try:
+        children = sorted(p for p in folder.iterdir() if p.is_dir())
+    except OSError:
+        return []
+    return [p for p in children if _is_service(p)]
+
+
+def find_services(folder: Path) -> list[Service]:
+    """The services in a services repository, its ``services`` folder, or any
+    folder of service directories; empty if ``folder`` is none of these.
+
+    A service directory itself has no services in it, so this tells a
+    repository from an IOC even though a repository's ``services`` folder
+    has a ``values.yaml`` of shared values.
+    """
+    folder = folder.resolve()
+    dirs = _service_dirs(folder / "services") or _service_dirs(folder)
+    services = []
+    for path in dirs:
+        try:
+            image = find_image(path)
+        except Exception:  # noqa: BLE001 - a bad values.yaml is shown, not fatal
+            image = None
+        services.append(Service(path, image))
+    return services
 
 
 def find_instance(target: Path | None) -> Instance:

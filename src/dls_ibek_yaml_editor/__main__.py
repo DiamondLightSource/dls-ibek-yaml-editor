@@ -26,7 +26,8 @@ def edit(
         typer.Argument(
             help="An IOC service directory (with a values.yaml), its config "
             "directory, or an ioc.yaml. A service directory without a "
-            "config/ioc.yaml starts a new instance.",
+            "config/ioc.yaml starts a new instance. A services repository "
+            "(or no target, from inside one) offers a list of its IOCs.",
         ),
     ] = None,
     image: Annotated[
